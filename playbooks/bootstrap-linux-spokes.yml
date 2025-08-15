@@ -1,0 +1,127 @@
+---
+# One-shot bootstrap for fresh Linux nodes (hub-and-spoke)
+# - Installs Python (via raw before Python exists)
+# - Creates 'ansible' user + SSH key
+# - Configures sudoers
+# - Seeds known_hosts on the controller (so future SSH has no prompts)
+
+- name: Prepare Linux spokes for Ansible management
+  hosts: new_spokes
+  gather_facts: no
+  become: true
+  vars:
+    ansible_user_name: ansible
+    ansible_user_home: "/home/{{ ansible_user_name }}"
+    ansible_user_shell: /bin/bash
+    ansible_user_nopasswd: true       # set false to require sudo password
+    controller_pubkey_file: "files/ansible_controller.pub"
+    # When hosts are super minimal (no /usr/bin/python), set python path explicitly post-install:
+    ansible_python_interpreter: /usr/bin/python3
+
+  pre_tasks:
+    - name: Detect OS family quickly (no Python yet)
+      raw: |
+        if [ -f /etc/os-release ]; then
+          . /etc/os-release
+          echo "ID=${ID}"
+          echo "ID_LIKE=${ID_LIKE}"
+        fi
+      register: osrel
+      changed_when: false
+
+    - name: Install Python on Debian/Ubuntu (no Python yet)
+      raw: |
+        test -e /usr/bin/python3 || (apt-get update -y && apt-get install -y python3)
+      args:
+        executable: /bin/bash
+      when: osrel.stdout is search('ID=debian') or osrel.stdout is search('ID=ubuntu')
+      changed_when: false
+
+    - name: Install Python on RHEL/Rocky/Alma/Amazon
+      raw: |
+        test -e /usr/bin/python3 || ( (command -v dnf >/dev/null 2>&1 && dnf install -y python3) || (command -v yum >/dev/null 2>&1 && yum install -y python3) )
+      args:
+        executable: /bin/bash
+      when: osrel.stdout is search('ID_LIKE="rhel"') or osrel.stdout is search('ID=fedora') or osrel.stdout is search('ID=amzn') or osrel.stdout is search('ID=rocky') or osrel.stdout is search('ID=almalinux')
+      changed_when: false
+
+    - name: Switch to normal module transport now that Python exists
+      setup:
+      changed_when: false
+
+  tasks:
+    - name: Ensure {{ ansible_user_name }} group exists
+      ansible.builtin.group:
+        name: "{{ ansible_user_name }}"
+        state: present
+
+    - name: Ensure {{ ansible_user_name }} user exists
+      ansible.builtin.user:
+        name: "{{ ansible_user_name }}"
+        home: "{{ ansible_user_home }}"
+        shell: "{{ ansible_user_shell }}"
+        create_home: yes
+        groups: "{{ 'wheel' if ansible_facts.os_family in ['RedHat'] else 'sudo' }}"
+        append: yes
+        state: present
+
+    - name: Create .ssh directory for {{ ansible_user_name }}
+      ansible.builtin.file:
+        path: "{{ ansible_user_home }}/.ssh"
+        state: directory
+        owner: "{{ ansible_user_name }}"
+        group: "{{ ansible_user_name }}"
+        mode: '0700'
+
+    - name: Push controller public key for passwordless auth
+      ansible.builtin.copy:
+        src: "{{ controller_pubkey_file }}"
+        dest: "{{ ansible_user_home }}/.ssh/authorized_keys"
+        owner: "{{ ansible_user_name }}"
+        group: "{{ ansible_user_name }}"
+        mode: '0600'
+
+    - name: Install sudoers drop-in for {{ ansible_user_name }}
+      ansible.builtin.template:
+        src: "templates/sudoers-ansible.j2"
+        dest: "/etc/sudoers.d/99-ansible"
+        owner: root
+        group: root
+        mode: '0440'
+      vars:
+        ansible_user_nopasswd: "{{ ansible_user_nopasswd }}"
+
+    - name: Make sure sudoers.d is included (Debian/Ubuntu usually already ok)
+      ansible.builtin.lineinfile:
+        path: /etc/sudoers
+        regexp: '^#includedir\s+/etc/sudoers.d'
+        line: '#includedir /etc/sudoers.d'
+        state: present
+        validate: 'visudo -cf %s'
+
+    - name: Ensure common prerequisites (useful packages)
+      ansible.builtin.package:
+        name:
+          - sudo
+          - curl
+          - git
+        state: present
+
+  post_tasks:
+    - name: Report final SSH target user for next runs
+      ansible.builtin.debug:
+        msg: "Bootstrap complete. Use ansible_user={{ ansible_user_name }} with SSH key auth for future runs."
+
+- name: Seed known_hosts for the controller (so SSH has no prompts)
+  hosts: new_spokes
+  gather_facts: no
+  vars:
+    controller_known_hosts_path: "~/.ssh/known_hosts"
+  tasks:
+    - name: Fetch and add host key to controller known_hosts
+      ansible.builtin.known_hosts:
+        name: "{{ inventory_hostname }}"
+        key: "{{ lookup('pipe', 'ssh-keyscan -T 5 -H ' ~ hostvars[inventory_hostname].ansible_host | default(inventory_hostname)) }}"
+        path: "{{ controller_known_hosts_path }}"
+      delegate_to: localhost
+      run_once: false

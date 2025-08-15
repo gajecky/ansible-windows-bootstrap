@@ -1,0 +1,3 @@
+# Managed by Ansible
+Defaults:ansible secure_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+{{ 'ansible ALL=(ALL) NOPASSWD:ALL' if ansible_user_nopasswd | default(true) else 'ansible ALL=(ALL) ALL' }}

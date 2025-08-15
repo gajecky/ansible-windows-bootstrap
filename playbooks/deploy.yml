@@ -1,0 +1,77 @@
+- name: Deploy/upgrade Nginx on Linux
+  hosts: linux
+  serial: 20%
+  vars:
+    nginx_conf_path: "/etc/nginx/nginx.conf"
+    nginx_service: "nginx"
+  tasks:
+    - name: Ensure nginx present
+      ansible.builtin.package:
+        name: nginx
+        state: present
+
+    - name: Deploy nginx.conf
+      ansible.builtin.template:
+        src: "templates/nginx.conf.j2"
+        dest: "{{ nginx_conf_path }}"
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart nginx
+
+    - name: Deploy homepage
+      ansible.builtin.copy:
+        src: "{{ nginx_index_src }}"
+        dest: "{{ nginx_index_dest }}"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Ensure service running/enabled
+      ansible.builtin.systemd:
+        name: "{{ nginx_service }}"
+        state: started
+        enabled: yes
+
+  handlers:
+    - name: Restart nginx
+      ansible.builtin.systemd:
+        name: "{{ nginx_service }}"
+        state: restarted
+
+- name: Deploy/upgrade Nginx on Windows (Chocolatey)
+  hosts: windows
+  serial: 20%
+  vars:
+    nginx_conf_win_dest: 'C:\tools\nginx\conf\nginx.conf'
+  tasks:
+    - name: Ensure Chocolatey is present
+      ansible.windows.win_chocolatey:
+        name: chocolatey
+        state: present
+
+    - name: Install/upgrade nginx via Chocolatey
+      ansible.windows.win_chocolatey:
+        name: nginx
+        state: latest
+
+    - name: Ensure web root exists
+      ansible.windows.win_file:
+        path: "{{ nginx_win_root }}"
+        state: directory
+
+    - name: Deploy homepage
+      ansible.windows.win_copy:
+        src: "files/index.html"
+        dest: "{{ nginx_win_root }}\\index.html"
+
+    - name: Deploy nginx.conf (Windows)
+      ansible.windows.win_template:
+        src: "templates/nginx.windows.conf.j2"
+        dest: "{{ nginx_conf_win_dest }}"
+
+    - name: Restart nginx service (Chocolatey installs 'nginx' service)
+      ansible.windows.win_service:
+        name: nginx
+        state: restarted
+        start_mode: auto

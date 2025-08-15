@@ -1,0 +1,5 @@
+vault_win_password: "CHANGE_ME_WITH_VAULT"
+win_update_categories:
+  - CriticalUpdates
+  - SecurityUpdates
+nginx_win_root: "C:\\tools\\nginx-hello"

@@ -1,0 +1,37 @@
+- name: Config drift audit - Linux
+  hosts: linux
+  gather_facts: yes
+  tags: [drift, audit]
+  tasks:
+    - name: Ensure nginx present (check only)
+      ansible.builtin.package:
+        name: nginx
+        state: present
+      check_mode: yes
+      register: pkg_state
+    - name: Assert nginx installed
+      ansible.builtin.assert:
+        that: not pkg_state.changed
+        fail_msg: "nginx is not installed as expected."
+
+    - name: Validate ssh root login disabled
+      ansible.builtin.shell: "sshd -T | grep -i 'permitrootlogin no'"
+      register: sshd_out
+      changed_when: false
+      failed_when: sshd_out.rc != 0
+
+- name: Config drift audit - Windows
+  hosts: windows
+  gather_facts: no
+  tags: [drift, audit]
+  tasks:
+    - name: IIS not required (ensure not installed) - check only
+      ansible.windows.win_feature:
+        name: Web-Server
+        state: absent
+      check_mode: yes
+      register: iis_state
+    - name: Assert IIS not installed
+      ansible.builtin.assert:
+        that: not iis_state.changed
+        fail_msg: "IIS appears installed or pending removal, which violates policy."

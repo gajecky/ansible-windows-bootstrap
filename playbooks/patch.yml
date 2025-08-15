@@ -1,0 +1,52 @@
+- name: Patch Linux servers safely
+  hosts: linux
+  serial: 25%
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Refresh apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: yes
+      when: ansible_os_family == "Debian"
+
+    - name: Refresh dnf metadata (RHEL-like)
+      ansible.builtin.dnf:
+        update_cache: yes
+      when: ansible_os_family in ["RedHat","Rocky","AlmaLinux"]
+
+  tasks:
+    - name: Apply upgrades (Debian/Ubuntu)
+      ansible.builtin.apt:
+        upgrade: dist
+        update_cache: yes
+      when: ansible_os_family == "Debian"
+
+    - name: Apply upgrades (RHEL-like)
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+      when: ansible_os_family in ["RedHat","Rocky","AlmaLinux"]
+
+    - name: Reboot if needed
+      ansible.builtin.reboot:
+        reboot_timeout: 1800
+      when: reboot_ok | default(true) | bool
+
+- name: Patch Windows servers safely
+  hosts: windows
+  serial: 25%
+  any_errors_fatal: true
+  vars:
+    win_reboot_timeout: 3600
+  tasks:
+    - name: Install Windows Updates (critical/security)
+      ansible.windows.win_updates:
+        category_names:
+          - CriticalUpdates
+          - SecurityUpdates
+        state: installed
+        reboot: yes
+
+    - name: Final reboot if needed
+      ansible.windows.win_reboot:
+        reboot_timeout: "{{ win_reboot_timeout }}"
+      when: ansible_windows_updates_reboot_required | default(false)
