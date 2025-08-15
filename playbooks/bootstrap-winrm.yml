@@ -1,0 +1,29 @@
+- name: Secure WinRM bootstrap on Windows nodes
+  hosts: windows
+  gather_facts: no
+  vars:
+    # Update after you push to GitHub (see step 5)
+    bootstrap_script_url: "https://raw.githubusercontent.com/<YOUR_GH_USER>/<YOUR_REPO>/main/examples/scripts/windows/Configure-WinRM-ForAnsible.ps1"
+    dns_name: "{{ ansible_fqdn | default(inventory_hostname) }}"
+    enable_credssp: false
+    trusted_hosts: ""
+  tasks:
+    - name: Download bootstrap script
+      ansible.windows.win_get_url:
+        url: "{{ bootstrap_script_url }}"
+        dest: "C:\\Windows\\Temp\\Configure-WinRM-ForAnsible.ps1"
+        force: yes
+
+    - name: Execute bootstrap (idempotent)
+      ansible.windows.win_powershell:
+        script: |
+          & "C:\Windows\Temp\Configure-WinRM-ForAnsible.ps1" `
+            -DnsName "{{ dns_name }}" `
+            {{ '-EnableCredSSP' if enable_credssp else '' }} `
+            {{ '-TrustedHosts "' + trusted_hosts + '"' if trusted_hosts|length>0 else '' }}
+      register: bootstrap_out
+      changed_when: "'HTTPS listener already configured' -not in (bootstrap_out.output | join(' '))"
+
+    - name: Show output
+      ansible.builtin.debug:
+        var: bootstrap_out.output

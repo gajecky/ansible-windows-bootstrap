@@ -1,0 +1,9 @@
+# Ansible
+*.retry
+*.log
+vault_pass.txt
+# OS
+.DS_Store
+Thumbs.db
+# Python venvs
+.venv/
